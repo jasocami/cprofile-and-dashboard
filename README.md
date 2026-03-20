@@ -1,6 +1,6 @@
-# Django Profiler Dashboard
+# Profiler Dashboard
 
-Profile your Django API endpoints and visualise the results in a browser dashboard.
+Profile your API endpoints and visualise the results in a browser dashboard.
 
 ---
 
@@ -13,7 +13,9 @@ Profile your Django API endpoints and visualise the results in a browser dashboa
 
 ---
 
-## Step 1 — Run the profiling server
+# Django
+
+## Run the profiling server
 
 Install `django-extensions` if you haven't already:
 
@@ -51,7 +53,9 @@ Stop the server when you have enough samples (`Ctrl+C`).
 
 ---
 
-## Step 2 — Convert to JSON
+# Read prof
+
+## Step 1 — Convert to JSON
 
 Run the converter script, pointing it at the folder of `.prof` files:
 
@@ -71,7 +75,7 @@ Saved 3 profiles → profile_data.json
 
 ---
 
-## Step 3 — Open the dashboard
+## Step 2 — Open the dashboard
 
 Open `profile_viewer_v3.html` in your browser (no server needed — it runs entirely locally):
 
