@@ -1,0 +1,1651 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Django Profiler Dashboard</title>
+
+  <style>
+    /*
+    ═══════════════════════════════════════════════════════════════════════════
+    CSS DESIGN SYSTEM
+    ═══════════════════════════════════════════════════════════════════════════
+
+    We use CSS custom properties (variables) so colours are defined once and
+    reused everywhere. To change the colour scheme, edit only the :root block.
+
+    Naming convention:
+      --bg         page background
+      --surface    card / panel background (one step lighter than bg)
+      --surface2   interactive element background (hover states, inputs)
+      --border     subtle border (low opacity white)
+      --border2    slightly more visible border (hover/focus states)
+      --text       primary text
+      --muted      secondary / label text
+      --accent     blue  — primary interactive colour
+      --accent2    purple — function names, monospace highlights
+      --green      fast / ok
+      --amber      medium / warning
+      --red        slow / hot
+      --teal       neutral highlight (stats)
+      --radius     default border radius
+    */
+
+    * {
+      box-sizing: border-box;  /* padding and border included in element width */
+      margin: 0;
+      padding: 0;
+    }
+
+    :root {
+      --bg:      #0f1117;
+      --surface: #1a1d27;
+      --surface2:#22263a;
+      --border:  rgba(255, 255, 255, 0.08);
+      --border2: rgba(255, 255, 255, 0.16);
+      --text:    #e8eaf0;
+      --muted:   #7c8299;
+      --accent:  #6c8efb;
+      --accent2: #a78bfa;
+      --green:   #34d399;
+      --amber:   #fbbf24;
+      --red:     #f87171;
+      --teal:    #22d3ee;
+      --radius:  10px;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, sans-serif;
+      font-size: 14px;
+      min-height: 100vh;
+    }
+
+    /* ── Header ─────────────────────────────────────────────────────────── */
+
+    header {
+      padding: 14px 24px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      background: var(--surface);
+      /* sticky keeps the header visible when the content area scrolls */
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+
+    .logo {
+      width: 30px;
+      height: 30px;
+      background: linear-gradient(135deg, #6c8efb, #a78bfa);
+      border-radius: 7px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 15px;
+      flex-shrink: 0; /* don't let flexbox shrink the logo */
+    }
+
+    header h1 { font-size: 16px; font-weight: 600; }
+    header p  { font-size: 12px; color: var(--muted); margin-top: 1px; }
+
+    /* push buttons to the far right of the header */
+    .header-right { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+
+    /* ── Buttons ─────────────────────────────────────────────────────────── */
+
+    .btn {
+      font-size: 12px;
+      padding: 6px 14px;
+      border-radius: 7px;
+      border: 1px solid var(--border2);
+      background: none;
+      color: var(--text);
+      cursor: pointer;
+      transition: all 0.15s;
+      white-space: nowrap;
+    }
+    .btn:hover { background: var(--surface2); }
+
+    /* Primary variant — blue accent border */
+    .btn.primary { border-color: var(--accent); color: var(--accent); }
+    .btn.primary:hover { background: rgba(108, 142, 251, 0.12); }
+
+    /* Small variant used in the sidebar */
+    .btn-xs {
+      font-size: 10px;
+      padding: 3px 8px;
+      border-radius: 5px;
+      border: 1px solid var(--border2);
+      background: none;
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .btn-xs:hover { background: var(--surface2); color: var(--text); }
+
+    /* ── Two-column layout ───────────────────────────────────────────────── */
+
+    .layout {
+      display: grid;
+      grid-template-columns: 280px 1fr; /* fixed sidebar + fluid content */
+      height: calc(100vh - 55px);       /* fill remaining viewport below header */
+    }
+
+    /* ── Sidebar ─────────────────────────────────────────────────────────── */
+
+    .sidebar {
+      border-right: 1px solid var(--border);
+      overflow-y: auto;  /* scroll when there are many request files */
+      background: var(--surface);
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    /* Drop zone for the JSON file */
+    .upload-zone {
+      border: 2px dashed var(--border2);
+      border-radius: var(--radius);
+      padding: 20px 14px;
+      text-align: center;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    /* Visual feedback when hovering or dragging a file over it */
+    .upload-zone:hover,
+    .upload-zone.drag {
+      border-color: var(--accent);
+      background: rgba(108, 142, 251, 0.06);
+    }
+    .upload-zone p      { font-size: 12px; color: var(--muted); line-height: 1.7; }
+    .upload-zone strong { color: var(--accent); }
+
+    /* Hide the native file input — we trigger it programmatically via click */
+    #fileInput { display: none; }
+
+    /* Section heading inside sidebar */
+    .section-label {
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      padding: 6px 2px 4px;
+    }
+
+    .sel-row       { display: flex; gap: 5px; align-items: center; }
+    .sort-label    { font-size: 10px; color: var(--muted); margin-left: auto; }
+
+    /* Each request entry in the sidebar */
+    .file-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 7px;
+      padding: 7px 9px;
+      border-radius: 7px;
+      cursor: pointer;
+      transition: background 0.12s;
+    }
+    .file-item:hover  { background: var(--surface2); }
+    .file-item.active { background: rgba(108, 142, 251, 0.14); }
+
+    /* Small coloured dot beside each request */
+    .file-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      margin-top: 3px; /* align with first line of text */
+    }
+
+    .file-info { flex: 1; min-width: 0; } /* min-width:0 allows text to ellipsis */
+    .file-url  {
+      font-size: 12px;
+      font-family: monospace;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+    .file-item.active .file-url { color: var(--accent); }
+    .file-dur  { font-size: 10px; color: var(--muted); margin-top: 1px; }
+
+    /* Duration badge with colour coding */
+    .dur-pill {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 99px; /* pill shape */
+      font-size: 10px;
+      font-weight: 600;
+    }
+    .dur-slow { background: rgba(248, 113, 113, 0.15); color: var(--red);   }
+    .dur-med  { background: rgba(251, 191,  36, 0.13); color: var(--amber); }
+    .dur-fast { background: rgba( 52, 211, 153, 0.12); color: var(--green); }
+
+    /* ── Content area ────────────────────────────────────────────────────── */
+
+    .content {
+      overflow-y: auto;
+      padding: 20px 24px;
+    }
+
+    /* ── Empty state (shown before any data is loaded) ───────────────────── */
+
+    .empty {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 60vh;
+      gap: 10px;
+      color: var(--muted);
+      text-align: center;
+    }
+    .empty-icon { font-size: 42px; opacity: 0.35; }
+    .empty h2   { font-size: 15px; color: var(--text); font-weight: 500; }
+    .empty p    { font-size: 13px; max-width: 340px; line-height: 1.6; }
+
+    /* Monospace command block */
+    .cmd {
+      font-size: 11px;
+      background: var(--surface2);
+      padding: 8px 12px;
+      border-radius: 6px;
+      color: var(--accent2);
+      font-family: monospace;
+      margin-top: 4px;
+      text-align: left;
+      border: 1px solid var(--border);
+    }
+
+    /* ── Summary stat cards (top row) ────────────────────────────────────── */
+
+    .stats-row {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+    .stat {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px 14px;
+    }
+    .stat-label {
+      font-size: 10px;
+      color: var(--muted);
+      font-weight: 500;
+      margin-bottom: 4px;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+    }
+    .stat-value { font-size: 21px; font-weight: 600; letter-spacing: -0.4px; }
+    .stat-sub   { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+    /* ── Tab navigation ──────────────────────────────────────────────────── */
+
+    .tabs {
+      display: flex;
+      gap: 3px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 3px;
+      width: fit-content;
+      margin-bottom: 16px;
+    }
+    .tab {
+      padding: 5px 14px;
+      border-radius: 7px;
+      font-size: 12px;
+      cursor: pointer;
+      color: var(--muted);
+      border: none;
+      background: none;
+      transition: all 0.12s;
+    }
+    .tab.active {
+      background: var(--surface2);
+      color: var(--text);
+      font-weight: 500;
+    }
+
+    /* ── Card (generic container) ────────────────────────────────────────── */
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden; /* so child elements don't overflow rounded corners */
+      margin-bottom: 14px;
+    }
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--border);
+      gap: 10px;
+      flex-wrap: wrap; /* wrap on narrow screens */
+    }
+    .card-title { font-size: 13px; font-weight: 500; white-space: nowrap; }
+
+    /* Search / filter input */
+    .search {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 5px 11px;
+      color: var(--text);
+      font-size: 12px;
+      width: 200px;
+    }
+    .search::placeholder { color: var(--muted); }
+    .search:focus { outline: none; border-color: var(--accent); }
+
+    /* ── Requests table ──────────────────────────────────────────────────── */
+
+    /* We use a separate class for the requests table so its styles don't
+       bleed into the functions table below */
+    .req-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .req-table th {
+      padding: 8px 12px;
+      text-align: left;
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.7px;
+      border-bottom: 1px solid var(--border);
+      cursor: pointer;       /* clicking a column header sorts by it */
+      white-space: nowrap;
+      user-select: none;     /* prevent text selection when double-clicking headers */
+    }
+    .req-table th:hover { color: var(--text); }
+    .req-table td { padding: 9px 12px; border-bottom: 1px solid rgba(255, 255, 255, 0.035); }
+    .req-table tr:last-child td { border-bottom: none; }
+    .req-table tr:hover td { background: rgba(255, 255, 255, 0.018); }
+
+    /* URL displayed in monospace so path segments are easy to read */
+    .url-cell { font-family: monospace; font-size: 12px; color: var(--accent); }
+
+    /* Mini horizontal bar chart shown next to duration values */
+    .bar-wrap { display: flex; align-items: center; gap: 7px; }
+    .bar-bg   { width: 80px; height: 5px; background: var(--surface2); border-radius: 99px; overflow: hidden; flex-shrink: 0; }
+    .bar-fill { height: 100%; border-radius: 99px; }
+
+    /* ── Functions table ─────────────────────────────────────────────────── */
+
+    table  { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th {
+      padding: 9px 12px;
+      text-align: left;
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.7px;
+      border-bottom: 1px solid var(--border);
+      cursor: pointer;
+      white-space: nowrap;
+      user-select: none;
+    }
+    th:hover { color: var(--text); }
+    td { padding: 8px 12px; border-bottom: 1px solid rgba(255, 255, 255, 0.035); }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: rgba(255, 255, 255, 0.018); }
+
+    /* Function name — monospace, truncated with ellipsis if too long */
+    .fn {
+      color: var(--accent2);
+      max-width: 280px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      display: block;
+      font-size: 11px;
+      font-family: monospace;
+    }
+    /* File path — same treatment, muted colour */
+    .filepath {
+      color: var(--muted);
+      max-width: 200px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      display: block;
+      font-size: 11px;
+      font-family: monospace;
+    }
+
+    /* Heat badge — colour-coded indicator of how "hot" a function is */
+    .badge { display: inline-flex; font-size: 10px; font-weight: 600; padding: 2px 7px; border-radius: 99px; white-space: nowrap; }
+    .badge.hot  { background: rgba(248, 113, 113, 0.14); color: var(--red);   }
+    .badge.warm { background: rgba(251, 191,  36, 0.13); color: var(--amber); }
+    .badge.cool { background: rgba( 52, 211, 153, 0.12); color: var(--green); }
+
+    /* Sort direction indicator appended to the active column header via CSS */
+    .sort-asc::after  { content: ' ↑'; color: var(--accent); }
+    .sort-desc::after { content: ' ↓'; color: var(--accent); }
+
+    /* ── Pagination ───────────────────────────────────────────────────────── */
+
+    .pager { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-top: 1px solid var(--border); font-size: 11px; color: var(--muted); }
+    .pager-btns { display: flex; gap: 3px; }
+    .pager-btn {
+      padding: 3px 9px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: none;
+      color: var(--muted);
+      cursor: pointer;
+      font-size: 11px;
+    }
+    .pager-btn:hover:not(:disabled) { background: var(--surface2); color: var(--text); }
+    .pager-btn:disabled { opacity: 0.35; cursor: default; }
+    .pager-btn.cur { background: rgba(108, 142, 251, 0.14); border-color: var(--accent); color: var(--accent); }
+
+    /* ── Hotspot list ────────────────────────────────────────────────────── */
+
+    .hotspot {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      margin-bottom: 6px;
+    }
+    /* Medal-style ranking number */
+    .rank   { font-size: 16px; font-weight: 700; color: var(--muted); width: 26px; text-align: center; flex-shrink: 0; }
+    .rank.g { color: #fbbf24; }  /* gold   — #1 */
+    .rank.s { color: #94a3b8; }  /* silver — #2 */
+    .rank.b { color: #b87333; }  /* bronze — #3 */
+
+    .hs-info { flex: 1; min-width: 0; }
+    .hs-fn   { font-family: monospace; font-size: 12px; color: var(--accent2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .hs-sub  { font-size: 11px; color: var(--muted); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .hs-time { text-align: right; flex-shrink: 0; }
+    .hs-val  { font-size: 15px; font-weight: 600; color: var(--amber); }
+    .hs-pct  { font-size: 10px; color: var(--muted); }
+
+    .section-h {
+      font-size: 11px;
+      font-weight: 600;
+      margin-bottom: 10px;
+      padding-bottom: 7px;
+      border-bottom: 1px solid var(--border);
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+    }
+
+    /* ── Flame chart canvas area ─────────────────────────────────────────── */
+
+    #flameWrap {
+      overflow-x: auto;  /* horizontal scroll if canvas is wider than panel */
+      padding: 8px;
+    }
+    #flameCanvas {
+      display: block;
+      cursor: crosshair;
+    }
+
+    /* ── Tooltip (shared by flame chart hover) ───────────────────────────── */
+
+    .tooltip {
+      position: fixed;          /* fixed so it stays visible as user scrolls */
+      background: #0b0d16;
+      border: 1px solid var(--border2);
+      border-radius: 8px;
+      padding: 10px 13px;
+      font-size: 12px;
+      pointer-events: none;     /* don't intercept mouse events */
+      z-index: 999;
+      max-width: 300px;
+      line-height: 1.7;
+      display: none;            /* hidden by default; JS shows/hides it */
+    }
+    .tt-fn  { font-family: monospace; color: var(--accent2); font-size: 11px; word-break: break-all; }
+    .tt-row { display: flex; justify-content: space-between; gap: 14px; }
+    .tt-lbl { color: var(--muted); }
+
+    /* ── Scrollbar styling ───────────────────────────────────────────────── */
+
+    ::-webkit-scrollbar       { width: 5px; height: 5px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 99px; }
+  </style>
+</head>
+<body>
+
+  <!--
+  ═══════════════════════════════════════════════════════════════════════════
+  TOOLTIP
+  Shared floating tooltip used by the flame chart.
+  It is positioned by JavaScript on mousemove.
+  ═══════════════════════════════════════════════════════════════════════════
+  -->
+  <div id="tooltip" class="tooltip"></div>
+
+  <!--
+  ═══════════════════════════════════════════════════════════════════════════
+  HEADER
+  ═══════════════════════════════════════════════════════════════════════════
+  -->
+  <header>
+    <div class="logo">⚡</div>
+    <div>
+      <h1>Django Profiler Dashboard</h1>
+      <!-- Subtitle is updated by JS once data is loaded -->
+      <p id="hdr-sub">Load profile_data.json to begin</p>
+    </div>
+    <div class="header-right">
+      <!-- Clicking this button programmatically opens the hidden file input -->
+      <button class="btn primary" onclick="document.getElementById('fileInput').click()">
+        Load JSON
+      </button>
+      <!-- Hidden until data is loaded -->
+      <button class="btn" id="exportBtn" style="display:none" onclick="exportCSV()">
+        Export CSV
+      </button>
+    </div>
+  </header>
+
+  <!--
+  ═══════════════════════════════════════════════════════════════════════════
+  TWO-COLUMN LAYOUT: sidebar + main content
+  ═══════════════════════════════════════════════════════════════════════════
+  -->
+  <div class="layout">
+
+    <!-- ── SIDEBAR ──────────────────────────────────────────────────────── -->
+    <div class="sidebar">
+
+      <!-- Drop zone — clicking it opens the file picker; dragging a file onto
+           it is handled by the dragover/drop event listeners in JS below -->
+      <div class="upload-zone" id="dropZone"
+           onclick="document.getElementById('fileInput').click()">
+        <p style="font-size:22px; margin-bottom:6px">📂</p>
+        <p><strong>Click or drag</strong> <code style="font-size:11px; color:var(--accent2)">profile_data.json</code></p>
+      </div>
+
+      <!-- Hidden file input — only accepts .json files -->
+      <input type="file" id="fileInput" accept=".json">
+
+      <!-- Request list — hidden until data is loaded -->
+      <div id="fileSec" style="display:none">
+        <div class="section-label">Requests</div>
+        <div class="sel-row">
+          <button class="btn-xs" onclick="selAll(true)">All</button>
+          <button class="btn-xs" onclick="selAll(false)">None</button>
+          <span class="sort-label">sorted by duration ↓</span>
+        </div>
+        <!-- Populated dynamically by renderSidebar() -->
+        <div id="fileList"></div>
+      </div>
+
+    </div><!-- /sidebar -->
+
+
+    <!-- ── MAIN CONTENT ─────────────────────────────────────────────────── -->
+    <div class="content">
+
+      <!--
+      EMPTY STATE
+      Shown before any JSON has been loaded.
+      Hidden by showDash() once data arrives.
+      -->
+      <div class="empty" id="emptyState">
+        <div class="empty-icon">🔬</div>
+        <h2>No data loaded yet</h2>
+        <p>Convert your .prof files first:</p>
+        <div class="cmd">python prof_to_json.py ./prof/</div>
+        <p style="margin-top:10px">
+          Then click <strong style="color:var(--accent)">Load JSON</strong> above.
+        </p>
+      </div>
+
+      <!--
+      DASHBOARD
+      Hidden until data is loaded. Contains all four tabs.
+      -->
+      <div id="dash" style="display:none">
+
+        <!-- Summary stat cards — populated by renderStats() -->
+        <div class="stats-row" id="statsRow"></div>
+
+        <!-- Tab buttons — each calls setTab(name) which shows/hides views -->
+        <div class="tabs">
+          <button class="tab active"  onclick="setTab('requests')">Requests</button>
+          <button class="tab"         onclick="setTab('functions')">All functions</button>
+          <button class="tab"         onclick="setTab('hotspots')">Hotspots</button>
+          <button class="tab"         onclick="setTab('flame')">Flame chart</button>
+        </div>
+
+        <!-- ════════════════════════════════════════════════════════════════
+        TAB 1: REQUESTS
+        One row per HTTP request, showing URL, duration, and top bottleneck.
+        Clicking a row opens the drill-down panel below the table.
+        ════════════════════════════════════════════════════════════════ -->
+        <div id="v-requests">
+
+          <div class="card">
+            <div class="card-head">
+              <span class="card-title">
+                API requests &nbsp;
+                <!-- Row count updated by renderReqRows() -->
+                <span id="reqCount" style="color:var(--muted); font-weight:400"></span>
+              </span>
+              <input class="search" id="reqSearch"
+                     placeholder="Filter by URL…"
+                     oninput="renderReqTable()">
+            </div>
+
+            <!-- Column headers are clickable — onclick calls sortReqs(key) -->
+            <table class="req-table">
+              <thead>
+                <tr>
+                  <th onclick="sortReqs('url')"          id="rth-url">URL</th>
+                  <th onclick="sortReqs('duration_ms')"  id="rth-duration_ms" class="sort-desc">Duration</th>
+                  <th onclick="sortReqs('total_calls')"  id="rth-total_calls">Calls</th>
+                  <th onclick="sortReqs('total_tt')"     id="rth-total_tt">Self time</th>
+                  <th onclick="sortReqs('unique_funcs')" id="rth-unique_funcs">Funcs</th>
+                  <th>Top bottleneck</th>
+                </tr>
+              </thead>
+              <!-- Rows populated by renderReqRows() -->
+              <tbody id="reqBody"></tbody>
+            </table>
+
+            <div class="pager" id="reqPager"></div>
+          </div>
+
+          <!--
+          DRILL-DOWN PANEL
+          Hidden by default. Appears below the requests table when a row
+          is clicked, showing all profiled functions for that one request.
+          -->
+          <div id="drillPanel" style="display:none">
+            <div class="card">
+              <div class="card-head">
+                <span class="card-title" id="drillTitle">Function breakdown</span>
+                <button class="btn" onclick="closeDrill()">✕ Close</button>
+              </div>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Calls</th>
+                    <th>Self time</th>
+                    <th>Cumul time</th>
+                    <th>Per call</th>
+                    <th>Function</th>
+                    <th>File</th>
+                  </tr>
+                </thead>
+                <!-- Rows populated by drillInto(filename) -->
+                <tbody id="drillBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+        </div><!-- /v-requests -->
+
+
+        <!-- ════════════════════════════════════════════════════════════════
+        TAB 2: ALL FUNCTIONS
+        Merged view across all selected requests. Sortable, searchable,
+        paginated. The "hide C builtins" checkbox filters out functions
+        from C extensions (file="~") which can't be optimised in Python.
+        ════════════════════════════════════════════════════════════════ -->
+        <div id="v-functions" style="display:none">
+
+          <div class="card">
+            <div class="card-head">
+              <span class="card-title">
+                All functions &nbsp;
+                <span id="rowCount" style="color:var(--muted); font-weight:400"></span>
+              </span>
+              <!-- Checkbox filters isBuiltin() entries from the table -->
+              <label style="display:flex; align-items:center; gap:6px; font-size:12px; color:var(--muted); cursor:pointer">
+                <input type="checkbox" id="hideBuiltins" checked onchange="doSearch()">
+                hide C builtins
+              </label>
+              <input class="search" id="searchBox"
+                     placeholder="Search function or file…"
+                     oninput="doSearch()">
+            </div>
+
+            <table>
+              <thead>
+                <tr>
+                  <!-- Each header calls doSort(key) on click -->
+                  <th onclick="doSort('ncalls')"     id="th-ncalls">Calls</th>
+                  <th onclick="doSort('tottime')"    id="th-tottime">Self time</th>
+                  <th onclick="doSort('cumtime')"    id="th-cumtime">Cumul time</th>
+                  <th onclick="doSort('percall_tt')" id="th-percall_tt">Per call</th>
+                  <th>Function</th>
+                  <th>File : line</th>
+                  <th>Heat</th>
+                </tr>
+              </thead>
+              <!-- Rows populated by renderTable() -->
+              <tbody id="tBody"></tbody>
+            </table>
+
+            <div class="pager" id="pager"></div>
+          </div>
+
+        </div><!-- /v-functions -->
+
+
+        <!-- ════════════════════════════════════════════════════════════════
+        TAB 3: HOTSPOTS
+        Top 10 functions ranked by self time AND by cumulative time.
+        C builtins are excluded here — only Python code you can actually
+        change is shown.
+        ════════════════════════════════════════════════════════════════ -->
+        <div id="v-hotspots" style="display:none">
+          <div style="margin-bottom:20px">
+            <div class="section-h">Top 10 by self time — where CPU is actually consumed</div>
+            <!-- Populated by renderHotspots() -->
+            <div id="hs-tot"></div>
+          </div>
+          <div>
+            <div class="section-h">Top 10 by cumulative time — slowest end-to-end call chains</div>
+            <div id="hs-cum"></div>
+          </div>
+        </div><!-- /v-hotspots -->
+
+
+        <!-- ════════════════════════════════════════════════════════════════
+        TAB 4: FLAME CHART
+        A bar chart where each bar = one function, height = self time.
+        Rendered on an HTML5 Canvas element for performance.
+        Hover over a bar to see the tooltip with full details.
+        ════════════════════════════════════════════════════════════════ -->
+        <div id="v-flame" style="display:none">
+          <div class="card">
+            <div class="card-head">
+              <span class="card-title">Top 50 functions by self time</span>
+              <span style="font-size:11px; color:var(--muted)">Hover bars for details</span>
+            </div>
+            <!-- The canvas is sized by renderFlame() in JavaScript -->
+            <div id="flameWrap">
+              <canvas id="flameCanvas" height="400"></canvas>
+            </div>
+          </div>
+        </div><!-- /v-flame -->
+
+      </div><!-- /dash -->
+
+    </div><!-- /content -->
+
+  </div><!-- /layout -->
+
+
+  <script>
+    /*
+    ═══════════════════════════════════════════════════════════════════════════
+    APPLICATION STATE
+    ═══════════════════════════════════════════════════════════════════════════
+
+    All mutable state lives here as module-level variables. There's no
+    framework — just plain JavaScript manipulating the DOM directly.
+
+    allProfiles  — the full parsed JSON array (one object per .prof file)
+    selected     — Set of filenames currently checked in the sidebar
+    merged       — all functions aggregated across selected profiles
+                   (same function from 2 different requests → summed together)
+    filtered     — subset of merged after search/sort; what the table shows
+    sortKey      — which column the functions table is currently sorted by
+    sortDir      — 'asc' or 'desc'
+    page         — current page index for the functions table (0-based)
+    reqSortKey   — sort column for the requests table
+    reqSortDir   — sort direction for the requests table
+    reqPage      — current page for the requests table
+    PER          — rows per page in the functions table
+    REQ_PER      — rows per page in the requests table
+    */
+
+    let allProfiles = [];
+    let selected    = new Set();
+    let merged      = [];
+    let filtered    = [];
+    let sortKey     = 'tottime';
+    let sortDir     = 'desc';
+    let page        = 0;
+    let reqSortKey  = 'duration_ms';
+    let reqSortDir  = 'desc';
+    let reqPage     = 0;
+
+    const PER     = 60;  // functions per page
+    const REQ_PER = 50;  // requests per page
+
+
+    /*
+    ═══════════════════════════════════════════════════════════════════════════
+    FILE LOADING
+    ═══════════════════════════════════════════════════════════════════════════
+    Two ways to load the JSON file:
+      1. Click the "Load JSON" button → triggers the hidden <input type="file">
+      2. Drag a .json file onto the drop zone
+    Both paths converge on the same FileReader callback.
+    */
+
+    document.getElementById('fileInput').addEventListener('change', function(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+
+      // FileReader reads the file asynchronously; the callback fires when done.
+      const reader = new FileReader();
+      reader.onload = function(ev) {
+        try {
+          const data = JSON.parse(ev.target.result);
+          if (!Array.isArray(data)) throw new Error('Expected a JSON array');
+
+          // Store globally and select all profiles by default
+          allProfiles = data;
+          selected    = new Set(data.map(p => p.filename));
+
+          renderSidebar();
+          rebuild();
+        } catch (err) {
+          alert('Could not parse JSON:\n' + err.message);
+        }
+      };
+      reader.readAsText(file);
+    });
+
+    // Drag-and-drop support for the drop zone
+    const dropZone = document.getElementById('dropZone');
+
+    dropZone.addEventListener('dragover', function(e) {
+      e.preventDefault();                 // required to allow dropping
+      dropZone.classList.add('drag');     // visual highlight
+    });
+    dropZone.addEventListener('dragleave', function() {
+      dropZone.classList.remove('drag');
+    });
+    dropZone.addEventListener('drop', function(e) {
+      e.preventDefault();
+      dropZone.classList.remove('drag');
+
+      // Find the first .json file from whatever was dropped
+      const file = [...e.dataTransfer.files].find(f => f.name.endsWith('.json'));
+      if (file) {
+        // Inject the dropped file into the hidden input, then fire its
+        // change event so the same loading code path handles it
+        const input    = document.getElementById('fileInput');
+        const transfer = new DataTransfer();
+        transfer.items.add(file);
+        input.files = transfer.files;
+        input.dispatchEvent(new Event('change'));
+      }
+    });
+
+
+    /*
+    ═══════════════════════════════════════════════════════════════════════════
+    SIDEBAR RENDERING
+    ═══════════════════════════════════════════════════════════════════════════
+    Renders the list of request files in the sidebar.
+    Each item shows the URL and duration badge, and is clickable to toggle
+    whether that request is included in the merged data.
+    */
+
+    function renderSidebar() {
+      document.getElementById('fileSec').style.display = allProfiles.length ? '' : 'none';
+
+      // Colour palette — cycles through accent colours for the dot indicators
+      const COLORS = ['var(--accent)', 'var(--accent2)', 'var(--teal)', 'var(--green)', 'var(--amber)'];
+
+      // Sort sidebar entries by duration descending (slowest first)
+      const sorted = [...allProfiles].sort((a, b) => (b.duration_ms || 0) - (a.duration_ms || 0));
+
+      document.getElementById('fileList').innerHTML = sorted.map((profile, index) => {
+        const isActive = selected.has(profile.filename);
+        const dotColor = isActive ? COLORS[index % COLORS.length] : 'var(--muted)';
+
+        return `
+          <div class="file-item ${isActive ? 'active' : ''}"
+               data-fname="${profile.filename}"
+               onclick="toggleSel(this)">
+            <div class="file-dot" style="background: ${dotColor}"></div>
+            <div class="file-info">
+              <div class="file-url" title="${profile.url}">${profile.url}</div>
+              <div class="file-dur">
+                <span class="dur-pill ${durClass(profile.duration_ms)}">${durLabel(profile.duration_ms)}</span>
+                &nbsp;${profile.unique_funcs} funcs
+              </div>
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    /*
+    Return the CSS class for a duration badge based on millisecond value.
+    Thresholds: >500ms = slow (red), >200ms = medium (amber), else fast (green).
+    Adjust these to match your own SLA expectations.
+    */
+    function durClass(ms) {
+      if (ms == null)  return '';
+      if (ms > 500)    return 'dur-slow';
+      if (ms > 200)    return 'dur-med';
+      return 'dur-fast';
+    }
+
+    /* Format a duration value for display, with a fallback for missing data */
+    function durLabel(ms) {
+      return ms != null ? `${ms}ms` : '?ms';
+    }
+
+    /* Toggle a request file in/out of the selected set */
+    function toggleSel(element) {
+      const filename = element.dataset.fname;
+      if (selected.has(filename)) {
+        selected.delete(filename);
+      } else {
+        selected.add(filename);
+      }
+      renderSidebar();
+      rebuild();
+    }
+
+    /* Select or deselect all request files at once */
+    function selAll(on) {
+      allProfiles.forEach(p => on ? selected.add(p.filename) : selected.delete(p.filename));
+      renderSidebar();
+      rebuild();
+    }
+
+
+    /*
+    ═══════════════════════════════════════════════════════════════════════════
+    DATA AGGREGATION
+    ═══════════════════════════════════════════════════════════════════════════
+    After the user changes which files are selected, we need to re-merge the
+    function data from all selected profiles into a single flat list.
+
+    Merging strategy: if the same function (identified by file + line + name)
+    appears in multiple requests, we SUM its ncalls, tottime, and cumtime,
+    and recalculate the per-call averages. This lets you see, for example,
+    that `execute()` was called 300 times across all requests combined.
+    */
+
+    function rebuild() {
+      const activeProfiles = allProfiles.filter(p => selected.has(p.filename));
+
+      if (!activeProfiles.length) {
+        showEmpty();
+        return;
+      }
+
+      // Use an object as a hash map, keyed by "file\0lineno\0funcname".
+      // We use \0 (null byte) as a separator because it can't appear in
+      // real file paths or function names, so it's safe as a delimiter.
+      const map = {};
+
+      for (const profile of activeProfiles) {
+        for (const row of profile.rows) {
+          const key = `${row.file}\x00${row.lineno}\x00${row.func}`;
+
+          if (!map[key]) {
+            // First time we've seen this function — copy the row as-is
+            map[key] = { ...row };
+          } else {
+            // Already seen — accumulate the counts and times
+            const existing = map[key];
+            existing.ncalls  += row.ncalls;
+            existing.tottime += row.tottime;
+            existing.cumtime += row.cumtime;
+            // Recalculate per-call averages based on the new totals
+            existing.percall_tt = existing.ncalls ? existing.tottime / existing.ncalls : 0;
+            existing.percall_ct = existing.ncalls ? existing.cumtime / existing.ncalls : 0;
+          }
+        }
+      }
+
+      merged = Object.values(map);
+
+      if (!merged.length) {
+        showEmpty();
+        return;
+      }
+
+      // Trigger all views to re-render with the new merged data
+      showDash();
+      renderStats();
+      renderReqTable();
+      doSort(sortKey, /* keepCurrentDirection= */ true);
+      renderHotspots();
+      renderFlame();
+    }
+
+    function showEmpty() {
+      document.getElementById('emptyState').style.display = '';
+      document.getElementById('dash').style.display       = 'none';
+      document.getElementById('exportBtn').style.display  = 'none';
+    }
+
+    function showDash() {
+      document.getElementById('emptyState').style.display = 'none';
+      document.getElementById('dash').style.display       = '';
+      document.getElementById('exportBtn').style.display  = '';
+
+      const count = allProfiles.filter(p => selected.has(p.filename)).length;
+      document.getElementById('hdr-sub').textContent =
+        `${count} request${count !== 1 ? 's' : ''} · ${merged.length} unique functions`;
+    }
+
+
+    /*
+    ═══════════════════════════════════════════════════════════════════════════
+    SUMMARY STAT CARDS
+    ═══════════════════════════════════════════════════════════════════════════
+    */
+
+    function renderStats() {
+      const activeProfiles = allProfiles.filter(p => selected.has(p.filename));
+
+      // Extract durations, filtering out nulls (files with unparseable names)
+      const durations = activeProfiles.map(p => p.duration_ms).filter(d => d != null);
+
+      const slowestMs = durations.length ? Math.max(...durations) : null;
+      const avgMs     = durations.length
+        ? Math.round(durations.reduce((a, b) => a + b, 0) / durations.length)
+        : null;
+
+      // The profile with the highest duration
+      const slowestReq = [...activeProfiles].sort((a, b) => (b.duration_ms || 0) - (a.duration_ms || 0))[0];
+
+      const totalCalls    = merged.reduce((sum, r) => sum + r.ncalls, 0);
+      const uniqueUrls    = new Set(activeProfiles.map(p => p.url)).size;
+
+      document.getElementById('statsRow').innerHTML = `
+        <div class="stat">
+          <div class="stat-label">Slowest request</div>
+          <div class="stat-value" style="color:var(--red)">${slowestMs != null ? slowestMs + 'ms' : '—'}</div>
+          <div class="stat-sub" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap"
+               title="${slowestReq?.url}">${slowestReq?.url ?? ''}</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Avg response time</div>
+          <div class="stat-value" style="color:var(--amber)">${avgMs != null ? avgMs + 'ms' : '—'}</div>
+          <div class="stat-sub">across ${activeProfiles.length} request${activeProfiles.length !== 1 ? 's' : ''}</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Total function calls</div>
+          <div class="stat-value" style="color:var(--accent)">${totalCalls.toLocaleString()}</div>
+          <div class="stat-sub">${merged.length} unique functions</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Unique endpoints</div>
+          <div class="stat-value" style="color:var(--teal)">${uniqueUrls}</div>
+          <div class="stat-sub">distinct URL patterns</div>
+        </div>`;
+    }
+
+
+    /*
+    ═══════════════════════════════════════════════════════════════════════════
+    REQUESTS TABLE (Tab 1)
+    ═══════════════════════════════════════════════════════════════════════════
+    */
+
+    // reqFiltered holds the sorted + searched subset of allProfiles for the table
+    let reqFiltered = [];
+
+    /*
+    Sort the requests table by a given column key.
+    keepDir=true preserves the current sort direction (used when re-filtering
+    without the user clicking a header).
+    */
+    function sortReqs(key, keepDir) {
+      if (!keepDir) {
+        // Toggle direction if clicking the same column again; otherwise default to desc
+        reqSortDir = (reqSortKey === key && reqSortDir === 'desc') ? 'asc' : 'desc';
+      }
+      reqSortKey = key;
+
+      const direction = reqSortDir === 'desc' ? -1 : 1;
+      const activeProfiles = allProfiles.filter(p => selected.has(p.filename));
+
+      reqFiltered = [...activeProfiles].sort((a, b) => {
+        return ((a[key] || 0) > (b[key] || 0) ? 1 : -1) * direction;
+      });
+
+      // Apply URL search filter if text is present
+      const query = (document.getElementById('reqSearch')?.value || '').toLowerCase();
+      if (query) {
+        reqFiltered = reqFiltered.filter(r => r.url.toLowerCase().includes(query));
+      }
+
+      // Update column header sort indicators (↑ / ↓ via CSS ::after)
+      ['url', 'duration_ms', 'total_calls', 'total_tt', 'unique_funcs'].forEach(k => {
+        const el = document.getElementById('rth-' + k);
+        if (el) el.className = (k === key) ? (reqSortDir === 'desc' ? 'sort-desc' : 'sort-asc') : '';
+      });
+
+      reqPage = 0;
+      renderReqRows();
+    }
+
+    /* Called by the search input's oninput — re-applies current sort with new filter */
+    function renderReqTable() {
+      sortReqs(reqSortKey, /* keepDir= */ true);
+    }
+
+    function renderReqRows() {
+      const maxDuration = Math.max(...reqFiltered.map(r => r.duration_ms || 0), 1);
+      const pageRows    = reqFiltered.slice(reqPage * REQ_PER, (reqPage + 1) * REQ_PER);
+
+      document.getElementById('reqCount').textContent = `(${reqFiltered.length})`;
+
+      document.getElementById('reqBody').innerHTML = pageRows.map(profile => {
+        // The top bottleneck is the first row (highest cumtime) from this request
+        const topFunction  = profile.rows[0];
+        const durationFrac = (profile.duration_ms || 0) / maxDuration;
+
+        // Bar colour: red for slowest, amber for middle, green for fast
+        const barColor = durationFrac > 0.6 ? 'var(--red)'
+                       : durationFrac > 0.3 ? 'var(--amber)'
+                       :                      'var(--green)';
+
+        return `
+          <tr style="cursor:pointer" onclick="drillInto('${profile.filename}')">
+            <td><span class="url-cell">${profile.url}</span></td>
+            <td>
+              <div class="bar-wrap">
+                <div class="bar-bg">
+                  <div class="bar-fill" style="width:${Math.round(durationFrac * 100)}%; background:${barColor}"></div>
+                </div>
+                <span class="dur-pill ${durClass(profile.duration_ms)}">${durLabel(profile.duration_ms)}</span>
+              </div>
+            </td>
+            <td>${profile.total_calls.toLocaleString()}</td>
+            <td>${profile.total_tt.toFixed(3)}s</td>
+            <td>${profile.unique_funcs}</td>
+            <td>
+              <span style="font-family:monospace; font-size:11px; color:var(--accent2)"
+                    title="${topFunction?.func}">
+                ${topFunction?.func?.substring(0, 32) ?? '—'}${topFunction && topFunction.func.length > 32 ? '…' : ''}
+              </span>
+            </td>
+          </tr>`;
+      }).join('');
+
+      renderReqPager();
+    }
+
+    function renderReqPager() {
+      const totalPages = Math.ceil(reqFiltered.length / REQ_PER);
+      if (totalPages <= 1) {
+        document.getElementById('reqPager').innerHTML = '';
+        return;
+      }
+      document.getElementById('reqPager').innerHTML = `
+        <span>${reqFiltered.length} requests</span>
+        <div class="pager-btns">
+          <button class="pager-btn" onclick="goReqPage(${reqPage - 1})" ${reqPage === 0 ? 'disabled' : ''}>‹</button>
+          <button class="pager-btn cur">${reqPage + 1} / ${totalPages}</button>
+          <button class="pager-btn" onclick="goReqPage(${reqPage + 1})" ${reqPage >= totalPages - 1 ? 'disabled' : ''}>›</button>
+        </div>`;
+    }
+
+    function goReqPage(p) {
+      const totalPages = Math.ceil(reqFiltered.length / REQ_PER);
+      if (p >= 0 && p < totalPages) {
+        reqPage = p;
+        renderReqRows();
+      }
+    }
+
+
+    /*
+    ═══════════════════════════════════════════════════════════════════════════
+    DRILL-DOWN PANEL
+    ═══════════════════════════════════════════════════════════════════════════
+    Shows the full function breakdown for a single request when the user
+    clicks a row in the requests table.
+    */
+
+    function drillInto(filename) {
+      const profile = allProfiles.find(p => p.filename === filename);
+      if (!profile) return;
+
+      document.getElementById('drillTitle').textContent =
+        `${profile.url} — ${durLabel(profile.duration_ms)} — all functions`;
+
+      const maxTotTime = Math.max(...profile.rows.map(r => r.tottime), 0.0001);
+
+      document.getElementById('drillBody').innerHTML = profile.rows.slice(0, 100).map(row => {
+        const fraction = row.tottime / maxTotTime;
+        // Shorten the file path: keep only the last two path components
+        const shortPath = row.file.replace(/^.*\/([^/]+\/[^/]+)$/, '$1').replace(/^.*\//, '');
+
+        return `
+          <tr>
+            <td>${row.ncalls.toLocaleString()}</td>
+            <td>
+              <div class="bar-wrap">
+                <div class="bar-bg">
+                  <div class="bar-fill" style="width:${Math.round(fraction * 100)}%"></div>
+                </div>
+                ${row.tottime.toFixed(4)}s
+              </div>
+            </td>
+            <td>${row.cumtime.toFixed(4)}s</td>
+            <td>${row.percall_tt.toFixed(5)}s</td>
+            <td><span class="fn" title="${row.func}">${row.func}</span></td>
+            <td><span class="filepath" title="${row.file}:${row.lineno}">${shortPath}:${row.lineno}</span></td>
+          </tr>`;
+      }).join('');
+
+      // Show the panel and scroll to it
+      document.getElementById('drillPanel').style.display = '';
+      document.getElementById('drillPanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function closeDrill() {
+      document.getElementById('drillPanel').style.display = 'none';
+    }
+
+
+    /*
+    ═══════════════════════════════════════════════════════════════════════════
+    FUNCTIONS TABLE (Tab 2)
+    ═══════════════════════════════════════════════════════════════════════════
+    */
+
+    /*
+    Identify C builtins — functions that have no Python source file.
+    cProfile uses "~" as the filename for built-in C functions (dict.get,
+    list.append, etc.) and "<string>" / "<frozen ...>" for interpreter internals.
+    These can't be optimised in Python code, so we filter them from hotspots
+    and optionally from the functions table via the "hide C builtins" checkbox.
+    */
+    const isBuiltin = row =>
+      row.file === '~' ||
+      row.file === ''  ||
+      row.file.startsWith('<');
+
+    /*
+    Sort the functions table by a given column key.
+    Also applies the search filter and the hideBuiltins checkbox.
+    keepCurrentDirection=true means don't toggle the sort direction —
+    used when re-rendering after a search term changes.
+    */
+    function doSort(key, keepCurrentDirection) {
+      if (!keepCurrentDirection) {
+        sortDir = (sortKey === key && sortDir === 'desc') ? 'asc' : 'desc';
+      }
+      sortKey = key;
+
+      const direction = sortDir === 'desc' ? -1 : 1;
+      filtered = [...merged].sort((a, b) => (a[key] > b[key] ? 1 : -1) * direction);
+
+      // Apply "hide C builtins" filter
+      const hideBuiltins = document.getElementById('hideBuiltins')?.checked;
+      if (hideBuiltins) {
+        filtered = filtered.filter(row => !isBuiltin(row));
+      }
+
+      // Apply text search filter
+      const query = (document.getElementById('searchBox')?.value || '').toLowerCase();
+      if (query) {
+        filtered = filtered.filter(row =>
+          row.func.toLowerCase().includes(query) ||
+          row.file.toLowerCase().includes(query)
+        );
+      }
+
+      // Update column header sort indicators
+      ['ncalls', 'tottime', 'cumtime', 'percall_tt'].forEach(k => {
+        const el = document.getElementById('th-' + k);
+        if (el) el.className = (k === key) ? (sortDir === 'desc' ? 'sort-desc' : 'sort-asc') : '';
+      });
+
+      page = 0;
+      renderTable();
+    }
+
+    /* Called by the search input's oninput */
+    function doSearch() {
+      doSort(sortKey, /* keepCurrentDirection= */ true);
+    }
+
+    function renderTable() {
+      // We use the maximum tottime in the current filtered set to calculate
+      // relative heat — the hottest function in the current view is always 100%.
+      const maxTotTime = Math.max(...filtered.map(r => r.tottime), 0.0001);
+      const pageRows   = filtered.slice(page * PER, (page + 1) * PER);
+
+      document.getElementById('rowCount').textContent = `(${filtered.length})`;
+
+      document.getElementById('tBody').innerHTML = pageRows.map(row => {
+        const fraction = row.tottime / maxTotTime;
+
+        // Heat classification based on relative self time:
+        //   hot  = top 50% of self time in current view
+        //   warm = 20–50%
+        //   cool = bottom 20%
+        const heatClass = fraction > 0.5 ? 'hot'  : fraction > 0.2 ? 'warm'  : 'cool';
+        const heatLabel = fraction > 0.5 ? '● Hot' : fraction > 0.2 ? '● Warm' : '● Ok';
+
+        // Shorten file path to last two components for readability
+        const shortPath = row.file
+          .replace(/^.*\/([^/]+\/[^/]+)$/, '$1')
+          .replace(/^.*\//, '');
+
+        return `
+          <tr>
+            <td>${row.ncalls.toLocaleString()}</td>
+            <td>
+              <div class="bar-wrap">
+                <div class="bar-bg">
+                  <div class="bar-fill" style="width:${Math.round(fraction * 100)}%"></div>
+                </div>
+                ${row.tottime.toFixed(4)}s
+              </div>
+            </td>
+            <td>${row.cumtime.toFixed(4)}s</td>
+            <td>${row.percall_tt.toFixed(5)}s</td>
+            <td><span class="fn" title="${row.func}">${row.func}</span></td>
+            <td><span class="filepath" title="${row.file}:${row.lineno}">${shortPath}:${row.lineno}</span></td>
+            <td><span class="badge ${heatClass}">${heatLabel}</span></td>
+          </tr>`;
+      }).join('');
+
+      renderPager();
+    }
+
+    function renderPager() {
+      const totalPages = Math.ceil(filtered.length / PER);
+      if (totalPages <= 1) {
+        document.getElementById('pager').innerHTML = '';
+        return;
+      }
+
+      // Build a smart page list: always show first, last, current, and
+      // immediate neighbours; insert "…" where there are gaps.
+      let pageButtons = '';
+      let previousPage = -1;
+
+      const pagesToShow = new Set(
+        [0, totalPages - 1, page, page - 1, page + 1].filter(p => p >= 0 && p < totalPages)
+      );
+
+      [...pagesToShow].sort((a, b) => a - b).forEach(p => {
+        if (previousPage >= 0 && p > previousPage + 1) {
+          pageButtons += `<span style="color:var(--muted); padding:0 4px">…</span>`;
+        }
+        pageButtons += `<button class="pager-btn ${p === page ? 'cur' : ''}" onclick="goPage(${p})">${p + 1}</button>`;
+        previousPage = p;
+      });
+
+      document.getElementById('pager').innerHTML = `
+        <span>${filtered.length} rows · page ${page + 1} / ${totalPages}</span>
+        <div class="pager-btns">
+          <button class="pager-btn" onclick="goPage(${page - 1})" ${page === 0 ? 'disabled' : ''}>‹</button>
+          ${pageButtons}
+          <button class="pager-btn" onclick="goPage(${page + 1})" ${page >= totalPages - 1 ? 'disabled' : ''}>›</button>
+        </div>`;
+    }
+
+    function goPage(p) {
+      const totalPages = Math.ceil(filtered.length / PER);
+      if (p >= 0 && p < totalPages) {
+        page = p;
+        renderTable();
+      }
+    }
+
+
+    /*
+    ═══════════════════════════════════════════════════════════════════════════
+    HOTSPOTS (Tab 3)
+    ═══════════════════════════════════════════════════════════════════════════
+    Two ranked lists: top 10 by self time, and top 10 by cumulative time.
+    C builtins are always excluded — they're not actionable.
+    */
+
+    function renderHotspots() {
+      // Total self time across all Python functions — used to compute percentages
+      const totalSelfTime = merged.reduce((sum, r) => sum + r.tottime, 0) || 1;
+
+      // Exclude C builtins before ranking
+      const pythonOnly = merged.filter(r => !isBuiltin(r));
+
+      const top10ByTottime = [...pythonOnly].sort((a, b) => b.tottime - a.tottime).slice(0, 10);
+      const top10ByCumtime = [...pythonOnly].sort((a, b) => b.cumtime - a.cumtime).slice(0, 10);
+
+      function buildHotspotList(rows, timeKey) {
+        return rows.map((row, index) => {
+          // Medal CSS class for top 3 positions
+          const rankClass = index === 0 ? 'g' : index === 1 ? 's' : index === 2 ? 'b' : '';
+
+          // Shorten file path to just the filename
+          const shortFile = row.file.replace(/^.*\//, '');
+
+          // What percentage of total CPU time does this function account for?
+          const percentage = (row[timeKey] / totalSelfTime * 100).toFixed(1);
+
+          return `
+            <div class="hotspot">
+              <div class="rank ${rankClass}">#${index + 1}</div>
+              <div class="hs-info">
+                <div class="hs-fn" title="${row.func}">${row.func}</div>
+                <div class="hs-sub">${shortFile}:${row.lineno} · ${row.ncalls.toLocaleString()} calls</div>
+              </div>
+              <div class="hs-time">
+                <div class="hs-val">${row[timeKey].toFixed(3)}s</div>
+                <div class="hs-pct">${percentage}% of total</div>
+              </div>
+            </div>`;
+        }).join('');
+      }
+
+      document.getElementById('hs-tot').innerHTML = buildHotspotList(top10ByTottime, 'tottime');
+      document.getElementById('hs-cum').innerHTML = buildHotspotList(top10ByCumtime, 'cumtime');
+    }
+
+
+    /*
+    ═══════════════════════════════════════════════════════════════════════════
+    FLAME CHART (Tab 4)
+    ═══════════════════════════════════════════════════════════════════════════
+    Draws a bar chart on an HTML5 Canvas. Each bar represents one function:
+      - x position = rank by self time (left = slowest)
+      - bar height  = proportional to self time
+      - bar colour  = cycles through a palette
+
+    We use Canvas (rather than SVG or DOM elements) because it's much faster
+    to render 50 bars with labels and mouse-tracking than equivalent DOM nodes.
+
+    Canvas drawing model:
+      - (0, 0) is top-left
+      - x increases rightward, y increases downward
+      - We draw bars "growing upward" from FLOOR by setting y = FLOOR - height
+    */
+
+    function renderFlame() {
+      // Take top 50 Python functions by self time (builtins excluded)
+      const topFunctions = [...merged]
+        .filter(r => !isBuiltin(r))
+        .sort((a, b) => b.tottime - a.tottime)
+        .slice(0, 50);
+
+      if (!topFunctions.length) return;
+
+      const wrapper = document.getElementById('flameWrap');
+      const canvas  = document.getElementById('flameCanvas');
+
+      // Make the canvas fill its container width
+      const canvasWidth = Math.max((wrapper.clientWidth || 800) - 16, 600);
+      canvas.width = canvasWidth;
+
+      const ctx      = canvas.getContext('2d');
+      ctx.clearRect(0, 0, canvasWidth, 400);
+
+      const maxSelfTime = topFunctions[0].tottime;
+      const barWidth    = (canvasWidth - 16) / topFunctions.length;
+      const PALETTE     = ['#6c8efb', '#a78bfa', '#22d3ee', '#34d399', '#fbbf24', '#f87171'];
+      const FLOOR       = 385; // y-coordinate of the baseline (bottom of bars)
+      const MAX_HEIGHT  = 340; // maximum bar height in pixels
+
+      // Draw each bar
+      topFunctions.forEach((row, index) => {
+        const barHeight = Math.max(6, (row.tottime / maxSelfTime) * MAX_HEIGHT);
+        const x = 8 + index * barWidth;
+        const y = FLOOR - barHeight;
+        const w = barWidth - 2; // 2px gap between bars
+
+        // Draw the bar rectangle
+        ctx.fillStyle   = PALETTE[index % PALETTE.length];
+        ctx.globalAlpha = 0.82;
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, barHeight, 3);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+
+        // Draw the function name vertically inside the bar (if wide enough)
+        if (w > 22) {
+          ctx.fillStyle = '#0f1117';
+          ctx.font      = `bold ${Math.min(10, w / 4)}px monospace`;
+          ctx.save();
+          // Rotate text 90° — translate to where we want it, rotate, draw
+          ctx.translate(x + w / 2, y + 10);
+          ctx.rotate(-Math.PI / 2); // -90 degrees
+          ctx.fillText(row.func.substring(0, 14), 0, 0);
+          ctx.restore();
+        }
+      });
+
+      // Draw axis labels
+      ctx.fillStyle = '#7c8299';
+      ctx.font      = '11px sans-serif';
+      ctx.fillText('← highest self time', 10, 398);
+      ctx.fillText(`${maxSelfTime.toFixed(3)}s`, 10, FLOOR - MAX_HEIGHT - 4);
+
+      // ── Tooltip on hover ──────────────────────────────────────────────────
+      // We track the last hovered bar index to avoid re-rendering the tooltip
+      // on every single mousemove event when the mouse stays on the same bar.
+      let lastHoveredIndex = -1;
+
+      canvas.onmousemove = function(event) {
+        const rect       = canvas.getBoundingClientRect();
+        // Scale mouse position from CSS pixels to canvas pixels
+        const mouseX     = (event.clientX - rect.left) * (canvasWidth / rect.width);
+        const barIndex   = Math.floor((mouseX - 8) / barWidth);
+
+        if (barIndex < 0 || barIndex >= topFunctions.length) {
+          document.getElementById('tooltip').style.display = 'none';
+          lastHoveredIndex = -1;
+          return;
+        }
+
+        // Don't re-render if we're still hovering the same bar
+        if (barIndex === lastHoveredIndex) return;
+        lastHoveredIndex = barIndex;
+
+        const row       = topFunctions[barIndex];
+        const shortFile = row.file.replace(/^.*\//, '');
+        const tooltip   = document.getElementById('tooltip');
+
+        tooltip.style.display = '';
+        tooltip.style.left    = (event.clientX + 14) + 'px';
+        tooltip.style.top     = (event.clientY - 10) + 'px';
+        tooltip.innerHTML = `
+          <div class="tt-fn">${row.func}</div>
+          <div style="font-size:10px; color:var(--muted); margin-bottom:5px">${shortFile}:${row.lineno}</div>
+          <div class="tt-row"><span class="tt-lbl">Self time</span>  <span style="color:var(--amber)">${row.tottime.toFixed(4)}s</span></div>
+          <div class="tt-row"><span class="tt-lbl">Cumul time</span> <span style="color:var(--accent)">${row.cumtime.toFixed(4)}s</span></div>
+          <div class="tt-row"><span class="tt-lbl">Calls</span>      <span>${row.ncalls.toLocaleString()}</span></div>
+          <div class="tt-row"><span class="tt-lbl">Per call</span>   <span>${row.percall_tt.toFixed(6)}s</span></div>`;
+      };
+
+      canvas.onmouseleave = function() {
+        document.getElementById('tooltip').style.display = 'none';
+        lastHoveredIndex = -1;
+      };
+    }
+
+
+    /*
+    ═══════════════════════════════════════════════════════════════════════════
+    TAB SWITCHING
+    ═══════════════════════════════════════════════════════════════════════════
+    Each tab view is a <div> with id="v-{name}". We show the active one
+    and hide all others. The flame chart is re-rendered on switch because
+    the canvas width depends on the container being visible.
+    */
+
+    const TAB_NAMES = ['requests', 'functions', 'hotspots', 'flame'];
+
+    function setTab(name) {
+      // Show the selected view, hide the rest
+      TAB_NAMES.forEach(tabName => {
+        document.getElementById('v-' + tabName).style.display = (tabName === name) ? '' : 'none';
+      });
+
+      // Update active class on tab buttons (they appear in the same order as TAB_NAMES)
+      document.querySelectorAll('.tab').forEach((button, index) => {
+        button.classList.toggle('active', TAB_NAMES[index] === name);
+      });
+
+      // Re-render the flame chart after a short delay so the canvas has
+      // had time to appear in the layout and has a correct clientWidth
+      if (name === 'flame') {
+        setTimeout(renderFlame, 50);
+      }
+
+      // Close the drill-down panel when switching away from the requests tab
+      if (name !== 'requests') {
+        closeDrill();
+      }
+    }
+
+
+    /*
+    ═══════════════════════════════════════════════════════════════════════════
+    CSV EXPORT
+    ═══════════════════════════════════════════════════════════════════════════
+    Exports the merged function data as a CSV file for spreadsheet analysis.
+    We create a Blob (in-memory file), create a temporary <a> element pointing
+    to it, programmatically click it, then discard it.
+    */
+
+    function exportCSV() {
+      const header = 'ncalls,tottime,cumtime,percall_tt,percall_ct,func,file,lineno\n';
+
+      const body = merged.map(row => [
+        row.ncalls,
+        row.tottime,
+        row.cumtime,
+        row.percall_tt,
+        row.percall_ct,
+        // Wrap strings in quotes and escape any internal quotes (CSV standard)
+        `"${row.func.replace(/"/g, '""')}"`,
+        `"${row.file.replace(/"/g, '""')}"`,
+        row.lineno,
+      ].join(',')).join('\n');
+
+      const blob = new Blob([header + body], { type: 'text/csv' });
+      const link = document.createElement('a');
+      link.href     = URL.createObjectURL(blob);
+      link.download = 'profile_report.csv';
+      link.click();
+
+      // Revoke the object URL to free memory (the download has already started)
+      URL.revokeObjectURL(link.href);
+    }
+
+  </script>
+</body>
+</html>
