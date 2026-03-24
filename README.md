@@ -9,7 +9,7 @@ Profile your API endpoints and visualise the results in a browser dashboard.
 | File | Purpose |
 |---|---|
 | `prof_to_json.py` | Converts `.prof` files into a JSON file the dashboard can read |
-| `profile_viewer_v3.html` | Open this in any browser to explore the data |
+| `index.html` | Open this in any browser to explore the data |
 
 ---
 
@@ -77,12 +77,12 @@ Saved 3 profiles → profile_data.json
 
 ## Step 2 — Open the dashboard
 
-Open `profile_viewer_v3.html` in your browser (no server needed — it runs entirely locally):
+Open `index.html` in your browser (no server needed — it runs entirely locally):
 
 ```bash
-open profile_viewer_v3.html        # macOS
-xdg-open profile_viewer_v3.html    # Linux
-start profile_viewer_v3.html       # Windows
+open index.html        # macOS
+xdg-open index.html    # Linux
+start index.html       # Windows
 ```
 
 Click **Load JSON** and select `profile_data.json`.
